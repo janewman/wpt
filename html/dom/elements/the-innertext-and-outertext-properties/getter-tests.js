@@ -100,6 +100,7 @@ testText("<div style='width:1px; word-break:break-word'><x>Hello </x> <br> <x> K
 
 /**** first-line/first-letter ****/
 
+testText("<div class='first-line-uppercase'>abc", "ABC", "::first-line styles applied");
 testText("<div class='first-line-uppercase' style='width:0'>abc def", "ABC def", "::first-line styles applied");
 testText("<div class='first-letter-uppercase' style='width:0'>abc def", "Abc def", "::first-letter styles applied");
 testText("<div class='first-letter-float' style='width:0'>abc def", "abc def", "::first-letter float ignored");
@@ -203,6 +204,7 @@ testText("<div>a<optgroup></optgroup>bc", "a\nbc", "empty <optgroup> in <div>");
 testText("<div>a<optgroup>123</optgroup>bc", "a\nbc", "<optgroup> in <div>");
 testText("<div>a<option></option>bc", "a\nbc", "empty <option> in <div>");
 testText("<div>a<option>123</option>bc", "a\n123\nbc", "<option> in <div>");
+testText("<select><option>one</option><div><optgroup label=optgroup><div><option><span>two", "one\ntwo");
 
 /**** innerText on replaced element children ****/
 

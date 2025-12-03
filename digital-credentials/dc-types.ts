@@ -1,4 +1,6 @@
-export type ProviderType = "default" | "openid4vp";
+export type GetProtocol = "default" | "openid4vp-v1-unsigned" | "openid4vp-v1-signed" | "openid4vp-v1-multisigned";
+export type CreateProtocol = "default" | "openid4vci";
+
 export type CredentialMediationRequirement =
   | "conditional"
   | "optional"
@@ -6,31 +8,82 @@ export type CredentialMediationRequirement =
   | "silent";
 
 /**
- * @see https://wicg.github.io/digital-credentials/#dom-identityrequestprovider
+ * Configuration for makeGetOptions function
  */
-export interface IdentityRequestProvider {
-  protocol: string;
-  request: object;
+export interface MakeGetOptionsConfig {
+  /**
+   * Protocol(s) to use for the request
+   */
+  protocol?: GetProtocol | GetProtocol[];
+  /**
+   * Credential mediation requirement
+   */
+  mediation?: CredentialMediationRequirement;
 }
 
 /**
- * @see https://wicg.github.io/digital-credentials/#dom-digitalcredentialrequestoptions
+ * Configuration for makeCreateOptions function
+ */
+export interface MakeCreateOptionsConfig {
+  /**
+   * Protocol(s) to use for the request
+   */
+  protocol?: CreateProtocol | CreateProtocol[];
+  /**
+   * Credential mediation requirement
+   */
+  mediation?: CredentialMediationRequirement;
+}
+
+/**
+ * @see https://w3c-fedid.github.io/digital-credentials/#the-digitalcredentialgetrequest-dictionary
+ */
+export interface DigitalCredentialGetRequest {
+  protocol: string;
+  data: object;
+}
+
+/**
+ * @see https://w3c-fedid.github.io/digital-credentials/#the-digitalcredentialrequestoptions-dictionary
  */
 export interface DigitalCredentialRequestOptions {
   /**
-   * The list of identity request providers
+   * The list of credential requests.
    */
-  providers: IdentityRequestProvider[] | any;
+  requests: DigitalCredentialGetRequest[] | any;
 }
 
 /**
- * @see https://wicg.github.io/digital-credentials/#extensions-to-credentialrequestoptions-dictionary
+ * @see https://w3c-fedid.github.io/digital-credentials/#extensions-to-credentialrequestoptions-dictionary
  */
 export interface CredentialRequestOptions {
-  /**
-   * The digital credential request options.
-   */
   digital: DigitalCredentialRequestOptions;
+  mediation: CredentialMediationRequirement;
+}
+
+/**
+ * @see https://w3c-fedid.github.io/digital-credentials/#the-digitalcredentialcreaterequest-dictionary
+ */
+export interface DigitalCredentialCreateRequest {
+  protocol: string;
+  data: object;
+}
+
+/**
+ * @see https://w3c-fedid.github.io/digital-credentials/#the-digitalcredentialcreationoptions-dictionary
+ */
+export interface DigitalCredentialCreationOptions {
+  /**
+   * The list of credential requests.
+   */
+  requests: DigitalCredentialCreateRequest[] | any;
+}
+
+/**
+ * @see https://w3c-fedid.github.io/digital-credentials/#extensions-to-credentialcreationoptions-dictionary
+ */
+export interface CredentialCreationOptions {
+  digital: DigitalCredentialCreationOptions;
   mediation: CredentialMediationRequirement;
 }
 

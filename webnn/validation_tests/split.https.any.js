@@ -1,5 +1,5 @@
 // META: title=validation tests for WebNN API split operation
-// META: global=window,dedicatedworker
+// META: global=window
 // META: variant=?cpu
 // META: variant=?gpu
 // META: variant=?npu
@@ -41,7 +41,7 @@ const tests = [
   {
     name: '[split] Throw if splitting a scalar.',
     input: {dataType: 'float32', shape: []},
-    splits: [2],
+    splits: [1],
     options: {label}
   },
   {

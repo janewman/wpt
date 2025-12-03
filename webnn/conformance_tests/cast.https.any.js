@@ -1,5 +1,5 @@
 // META: title=test WebNN API cast operation
-// META: global=window,dedicatedworker
+// META: global=window
 // META: variant=?cpu
 // META: variant=?gpu
 // META: variant=?npu
@@ -1492,11 +1492,5 @@ const castTests = [
   }
 ];
 
-if (navigator.ml) {
-  castTests.forEach((test) => {
-    webnn_conformance_test(
-        buildAndExecuteGraph, getCastPrecisionTolerance, test);
-  });
-} else {
-  test(() => assert_implements(navigator.ml, 'missing navigator.ml'));
-}
+webnn_conformance_test(
+    castTests, buildAndExecuteGraph, getCastPrecisionTolerance);

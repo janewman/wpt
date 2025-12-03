@@ -1,5 +1,5 @@
 // META: title=validation tests for WebNN API relu operation
-// META: global=window,dedicatedworker
+// META: global=window
 // META: variant=?cpu
 // META: variant=?gpu
 // META: variant=?npu
@@ -13,6 +13,12 @@ const tests = [
     input: {dataType: 'float32', shape: [3, 2, 5]},
     axis: 0,
     output: {dataType: 'float32', shape: [3, 2, 5]}
+  },
+  {
+    name: '[cumulativeSum] Test with integer input',
+    input: {dataType: 'int32', shape: [3, 2, 5]},
+    axis: 0,
+    output: {dataType: 'int32', shape: [3, 2, 5]}
   },
   {
     name: '[cumulativeSum] Test with axis=1',

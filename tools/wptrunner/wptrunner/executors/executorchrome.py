@@ -10,13 +10,16 @@ from typing import Mapping, MutableMapping
 
 from webdriver import error
 
+from .base import strip_server
 from .executorwebdriver import (
     WebDriverBaseProtocolPart,
     WebDriverCrashtestExecutor,
     WebDriverFedCMProtocolPart,
     WebDriverPrintRefTestExecutor,
     WebDriverProtocol,
+    WebDriverBidiProtocol,
     WebDriverRefTestExecutor,
+    WebDriverTestDriverProtocolPart,
     WebDriverTestharnessExecutor,
     WebDriverTestharnessProtocolPart,
 )
@@ -94,6 +97,37 @@ class ChromeDriverLeakProtocolPart(LeakProtocolPart):
         return counters
 
 
+class ChromeDriverTestDriverProtocolPart(WebDriverTestDriverProtocolPart):
+    """An interface to the browser-side testdriver infrastructure that lazily settles calls."""
+
+    def setup(self):
+        super().setup()
+        self._pending_message = ""
+
+    def send_message(self, cmd_id, message_type, status, message=None):
+        message_script = self._format_send_message_script(cmd_id, message_type, status, message)
+        if message_type == "complete":
+            assert not self._pending_message, self._pending_message
+            self._pending_message = message_script
+        else:
+            self.webdriver.execute_script(message_script)
+
+    def _get_next_message_classic(self, url, script_resume):
+        try:
+            message_script, self._pending_message = self._pending_message, ""
+            return self.parent.base.execute_script(message_script + script_resume,
+                                                   asynchronous=True,
+                                                   args=[strip_server(url)])
+        except error.JavascriptErrorException as js_error:
+            # TODO(crbug.com/340662810): Cycle testdriver event loop to work
+            # around `testharnessreport.js` flakily not loaded.
+            if re.search(r'window\.__wptrunner_process_next_event is not a function',
+                         js_error.message):
+                time.sleep(0.05)
+                return None
+            raise
+
+
 class ChromeDriverTestharnessProtocolPart(WebDriverTestharnessProtocolPart):
     """Implementation of `testharness.js` tests controlled by ChromeDriver.
 
@@ -151,12 +185,46 @@ class ChromeDriverDevToolsProtocolPart(ProtocolPart):
                                                    body=body)
 
 
+class ChromeDriverTracingProtocolPart(ProtocolPart):
+    name = "tracing"
+
+    def setup(self):
+        self.webdriver = self.parent.webdriver
+
+    def get_trace(self):
+        """Retrieve trace events accumulated by ChromeDriver.
+
+        This also clears ChromeDriver's internal buffer of logged events.
+
+        Returns:
+            JSON in the trace array format [0].
+
+        [0]: https://docs.google.com/document/d/1CvAClvFfyA5R-PhYUmn5OOQtYMH4h6I0nSsKchNAySU/preview?tab=t.0#heading=h.f2f0yd51wi15
+        """
+        # Not a standard WebDriver method.
+        perf_data = self.webdriver.send_session_command("POST", "se/log", {
+            "type": "performance",
+        })
+        events = []
+        for entry in perf_data:
+            # Unwrap the inner trace event and discard the unnecessary
+            # ChromeDriver-added fields.
+            data_collected_event = json.loads(entry["message"]).get("message", {})
+            if data_collected_event.get("method") != "Tracing.dataCollected":
+                continue
+            if trace_event := data_collected_event.get("params"):
+                events.append(trace_event)
+        return events
+
+
 class ChromeDriverProtocol(WebDriverProtocol):
     implements = [
         ChromeDriverBaseProtocolPart,
         ChromeDriverDevToolsProtocolPart,
         ChromeDriverFedCMProtocolPart,
+        ChromeDriverTestDriverProtocolPart,
         ChromeDriverTestharnessProtocolPart,
+        ChromeDriverTracingProtocolPart,
     ]
     for base_part in WebDriverProtocol.implements:
         if base_part.name not in {part.name for part in implements}:
@@ -167,6 +235,28 @@ class ChromeDriverProtocol(WebDriverProtocol):
 
     def __init__(self, executor, browser, capabilities, **kwargs):
         self.implements = list(ChromeDriverProtocol.implements)
+        if getattr(browser, "leak_check", False):
+            self.implements.append(ChromeDriverLeakProtocolPart)
+        super().__init__(executor, browser, capabilities, **kwargs)
+
+
+class ChromeDriverBidiProtocol(WebDriverBidiProtocol):
+    implements = [
+        ChromeDriverBaseProtocolPart,
+        ChromeDriverDevToolsProtocolPart,
+        ChromeDriverFedCMProtocolPart,
+        ChromeDriverTestharnessProtocolPart,
+        ChromeDriverTracingProtocolPart,
+    ]
+    for base_part in WebDriverBidiProtocol.implements:
+        if base_part.name not in {part.name for part in implements}:
+            implements.append(base_part)
+
+    # Prefix to apply to vendor-specific WebDriver extension commands.
+    vendor_prefix = "goog"
+
+    def __init__(self, executor, browser, capabilities, **kwargs):
+        self.implements = list(ChromeDriverBidiProtocol.implements)
         if getattr(browser, "leak_check", False):
             self.implements.append(ChromeDriverLeakProtocolPart)
         super().__init__(executor, browser, capabilities, **kwargs)
@@ -202,30 +292,52 @@ def _evaluate_sanitized_result(executor_cls):
 class ChromeDriverCrashTestExecutor(WebDriverCrashtestExecutor):
     protocol_cls = ChromeDriverProtocol
 
-    def __init__(self, *args, sanitizer_enabled=False, **kwargs):
+    def __init__(self, *args, sanitizer_enabled=False, enable_tracing=False, **kwargs):
         super().__init__(*args, **kwargs)
         self.sanitizer_enabled = sanitizer_enabled
+        self.enable_tracing = enable_tracing
+
+    def do_test(self, test):
+        file_result, subtest_results = super().do_test(test)
+        if self.enable_tracing:
+            file_result.extra["trace"] = self.protocol.tracing.get_trace()
+        return file_result, subtest_results
 
 
 @_evaluate_sanitized_result
 class ChromeDriverRefTestExecutor(WebDriverRefTestExecutor):
     protocol_cls = ChromeDriverProtocol
 
-    def __init__(self, *args, sanitizer_enabled=False, **kwargs):
+    def __init__(self, *args, sanitizer_enabled=False, enable_tracing=False, **kwargs):
         super().__init__(*args, **kwargs)
         self.sanitizer_enabled = sanitizer_enabled
+        self.enable_tracing = enable_tracing
+
+    def do_test(self, test):
+        file_result, subtest_results = super().do_test(test)
+        if self.enable_tracing:
+            file_result.extra["trace"] = self.protocol.tracing.get_trace()
+        return file_result, subtest_results
 
 
 @_evaluate_sanitized_result
 class ChromeDriverTestharnessExecutor(WebDriverTestharnessExecutor):
-    protocol_cls = ChromeDriverProtocol
 
-    def __init__(self, *args, sanitizer_enabled=False, reuse_window=False, **kwargs):
+    def __init__(self, *args, sanitizer_enabled=False, enable_tracing=False, reuse_window=False,
+                 **kwargs):
+        require_webdriver_bidi = kwargs.get("browser_settings", {}).get(
+            "require_webdriver_bidi", None)
+        if require_webdriver_bidi:
+            self.protocol_cls = ChromeDriverBidiProtocol
+        else:
+            self.protocol_cls = ChromeDriverProtocol
+
         super().__init__(*args, **kwargs)
         self.sanitizer_enabled = sanitizer_enabled
+        self.enable_tracing = enable_tracing
         self.reuse_window = reuse_window
 
-    def get_or_create_test_window(self, protocol):
+    def create_test_window(self, protocol):
         test_window = self.protocol.testharness.persistent_test_window
         if test_window:
             try:
@@ -241,28 +353,33 @@ class ChromeDriverTestharnessExecutor(WebDriverTestharnessExecutor):
                 protocol.base.set_window(protocol.testharness.runner_handle)
                 test_window = self.protocol.testharness.persistent_test_window = None
         if not test_window:
-            test_window = super().get_or_create_test_window(protocol)
+            test_window = super().create_test_window(protocol)
+            if self.reuse_window:
+                self.logger.info(f"Created new test window {test_window}")
+            # Without `--reuse-window`, each testharness test always creates a
+            # new window, so tracing that event is not interesting.
         if self.reuse_window:
             self.protocol.testharness.persistent_test_window = test_window
         return test_window
 
-    def _get_next_message_classic(self, protocol, url, test_window):
-        try:
-            return super()._get_next_message_classic(protocol, url, test_window)
-        except error.JavascriptErrorException as js_error:
-            # TODO(crbug.com/340662810): Cycle testdriver event loop to work
-            # around `testharnessreport.js` flakily not loaded.
-            if re.search(r'window\.__wptrunner_process_next_event is not a function',
-                         js_error.message):
-                time.sleep(0.05)
-                return None
-            raise
+    def do_test(self, test):
+        file_result, subtest_results = super().do_test(test)
+        if self.enable_tracing:
+            file_result.extra["trace"] = self.protocol.tracing.get_trace()
+        return file_result, subtest_results
 
 
 @_evaluate_sanitized_result
 class ChromeDriverPrintRefTestExecutor(WebDriverPrintRefTestExecutor):
     protocol_cls = ChromeDriverProtocol
 
-    def __init__(self, *args, sanitizer_enabled=False, **kwargs):
+    def __init__(self, *args, sanitizer_enabled=False, enable_tracing=False, **kwargs):
         super().__init__(*args, **kwargs)
         self.sanitizer_enabled = sanitizer_enabled
+        self.enable_tracing = enable_tracing
+
+    def do_test(self, test):
+        file_result, subtest_results = super().do_test(test)
+        if self.enable_tracing:
+            file_result.extra["trace"] = self.protocol.tracing.get_trace()
+        return file_result, subtest_results
